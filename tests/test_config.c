@@ -80,6 +80,7 @@ int main(void)
     CHECK(c.max_memory == 256 && c.max_context_tokens == 8000);
     CHECK(c.max_agent_steps == 6);
     CHECK(c.check_updates == 1);
+    CHECK(c.auto_compact == 0);
 
     /* check_updates: only 0 or 1 */
     config_defaults(&c);
