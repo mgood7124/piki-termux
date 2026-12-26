@@ -420,9 +420,9 @@ static void append_agent_tool_result(buf_t *msgs, int *first,
         buf_init(&clipped);
         buf_append(&clipped, content, head);
         buf_printf(&clipped,
-                   "\\n[tool output truncated for context efficiency: "
+                   "\n[tool output truncated for context efficiency: "
                    "omitted %lu characters; rerun a narrower read/search "
-                   "to inspect the rest]\\n",
+                   "to inspect the rest]\n",
                    (unsigned long)(n - head - tail));
         buf_append(&clipped, content + n - tail, tail);
         append_msg_json(msgs, first, "tool", clipped.data);
