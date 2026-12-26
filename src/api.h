@@ -42,6 +42,7 @@ typedef struct {
     long prompt_tokens;
     long completion_tokens;
     long reasoning_tokens;   /* tokens spent on hidden reasoning/thought */
+    long requests;            /* inference requests completed by the API */
     char model[128];   /* model the provider reports having used ("" if
                           omitted); differs from the request for routers
                           such as openrouter/auto */
@@ -71,7 +72,7 @@ void api_conn_close(void);
  * response to out. 0 ok, -1 error (description in err), -2 interrupted. */
 int api_chat(const provider_t *pv, const char *model,
              const chat_msg *msgs, size_t nmsgs,
-             buf_t *out, char *err, size_t errlen);
+             token_usage *usage, buf_t *out, char *err, size_t errlen);
 
 /* Receives each text fragment as it arrives. Returns 0 to
  * continue; nonzero cuts the stream (api_chat_stream returns 0). */
