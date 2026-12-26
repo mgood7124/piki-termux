@@ -1,0 +1,40 @@
+name: Optional test suite
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Run tests with Clang and sanitizers in Termux
+        run: |
+          docker run --rm \
+            --volume "$PWD:/workspace:ro" \
+            termux/termux-docker:x86_64 bash -lc '
+              set -eu
+              pkg update -y
+              pkg install -y clang make openssl
+              mkdir -p "$PREFIX/tmp/piki-termux"
+              cp -R /workspace/. "$PREFIX/tmp/piki-termux/"
+              cd "$PREFIX/tmp/piki-termux"
+              printf "Clang compiler: "
+              clang --version | head -n 1
+              make test CC=clang
+            '
