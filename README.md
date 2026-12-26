@@ -166,7 +166,7 @@ max_memory = 256           ; KB of history kept in RAM
 max_context_tokens = 8000  ; rough cap on what is sent per turn
 max_agent_steps = 6        ; tool-call rounds before asking to continue
 reasoning_effort = low     ; 0|low|medium|high — request thought blocks
-auto_compact = 1           ; 0|1 — auto-summarize old history near the limit
+auto_compact = 0           ; 0|1 — auto-summarize old history (extra request)
 check_updates = 1          ; 0 disables the daily release check
 ```
 
@@ -395,10 +395,10 @@ compactly in a thought block and then gives a concise response.
 
 ### Context management
 
-`auto_compact` (default `1`) automatically asks the model to summarize old
-history into a single message once the conversation nears the context
-budget (`max_context_tokens`). This keeps later turns cheap: only the
-summary plus the most recent messages are sent, not the full transcript.
+`auto_compact` (default `0`) is off so piki does not silently spend an extra
+model request summarizing history. Set it to `1` only when the saved context
+on later turns is worth that upfront request. `/compact` remains available
+when you explicitly want a model-generated summary.
 
 `/compact` does the same on demand. `/trim <n>` keeps only the last `n`
 messages. Smart trimming prefers to keep user and assistant messages and
