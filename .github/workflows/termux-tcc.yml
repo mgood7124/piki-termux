@@ -15,27 +15,30 @@ concurrency:
 
 jobs:
   termux-tcc:
-    name: Build in Termux (x86_64, tcc)
+    name: Build and test in Termux (x86_64, tcc)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Check out source
         uses: actions/checkout@v7
 
-      - name: Build and smoke-test in Termux
+      - name: Build and test in Termux
         run: |
           docker run --rm \
             --volume "$PWD:/workspace:ro" \
             termux/termux-docker:x86_64 bash -lc '
               set -eu
               pkg update -y
-              pkg install -y tcc make openssl
+              pkg install -y tcc clang make openssl
               mkdir -p "$PREFIX/tmp/piki-termux"
               cp -R /workspace/. "$PREFIX/tmp/piki-termux/"
               cd "$PREFIX/tmp/piki-termux"
-              printf "Compiler: "
+              printf "TCC compiler: "
               tcc --version | head -n 1
               make clean
               make
               ./build/piki --version
+              printf "Clang test compiler: "
+              clang --version | head -n 1
+              make test CC=clang
             '

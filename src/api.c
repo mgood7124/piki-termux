@@ -423,6 +423,8 @@ int api_responses_turn(const provider_t *pv, const char *model,
     http_resp r;
     int rc, ret = -1;
 
+    if (usage)
+        memset(usage, 0, sizeof *usage);
     buf_init(&body);
     buf_init(&path);
     buf_init(&resp);

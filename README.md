@@ -368,9 +368,10 @@ search the web. `ctx` is the estimated size of the conversation against
 (or `/trim`) before older messages get dropped; it turns yellow at 75% and
 red at 90% of the budget.
 
-`req` is the visible request counter: each model turn (including summary
-requests from `/compact` and auto-compaction) increments it, so you can
-identify exactly where free requests are being consumed. `rn` shows
+`req` is the visible inference-request counter: every API call is counted,
+including each agent/tool round and model-generated summary request. This
+makes multi-step turns and compaction costs visible instead of counting one
+whole conversation turn as one request. `rn` shows
 reasoning/thought tokens spent by the model (shown as `~rn` when estimated).
 
 The line always fits on one row: on a narrow terminal it drops the model's
