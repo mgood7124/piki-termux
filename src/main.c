@@ -396,6 +396,40 @@ static int confirm(const char *what)
 /* One agent turn. plugin_web rides the OpenRouter web plugin on the
  * request; with_tools/with_web_tools pick which tools the model gets
  * (at least one must be set). */
+/* Bound tool output retained in the agent transcript. Each result is
+ * resent on every subsequent tool round, so very large file/search output
+ * multiplies prompt tokens. Keep both ends and make the omission explicit;
+ * the user can request a narrower read/search for the missing section. */
+#define AGENT_TOOL_CONTEXT_MAX 6000
+
+static void append_agent_tool_result(buf_t *msgs, int *first,
+                                     const char *content)
+{
+    size_t n = strlen(content);
+
+    if (n <= AGENT_TOOL_CONTEXT_MAX) {
+        append_msg_json(msgs, first, "tool", content);
+        return;
+    }
+
+    {
+        const size_t head = 4500;
+        const size_t tail = AGENT_TOOL_CONTEXT_MAX - head;
+        buf_t clipped;
+
+        buf_init(&clipped);
+        buf_append(&clipped, content, head);
+        buf_printf(&clipped,
+                   "\\n[tool output truncated for context efficiency: "
+                   "omitted %lu characters; rerun a narrower read/search "
+                   "to inspect the rest]\\n",
+                   (unsigned long)(n - head - tail));
+        buf_append(&clipped, content + n - tail, tail);
+        append_msg_json(msgs, first, "tool", clipped.data);
+        buf_free(&clipped);
+    }
+}
+
 static int agent_turn(const provider_t *pv, const char *model,
                       const chat_t *chat, send_limits lim, int plugin_web,
                       int with_tools, int with_web_tools,
@@ -577,7 +611,7 @@ static int agent_turn(const provider_t *pv, const char *model,
                          "the user declined to run this action");
             }
 
-            append_msg_json(&msgs, first, "tool", result.data);
+            append_agent_tool_result(&msgs, &first,\n                                     result.data ? result.data : "");
             /* note: tool messages need tool_call_id; we add it by hand
              * because append_msg_json does not include it */
             msgs.len--;         /* remove the '}' */
