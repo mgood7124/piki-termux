@@ -47,7 +47,7 @@ static void flush_run(md_state *st, buf_t *out)
                 return;
             } else {
                 buf_puts(out, MD_DIM);
-                buf_puts(out, "\n└");
+                buf_puts(out, "└");
                 buf_puts(out, MD_RESET);
                 st->codeblock = 0;
                 restore_modes(st, out);
