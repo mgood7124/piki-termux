@@ -55,7 +55,12 @@ static void read_usage(json_val *usage_obj, token_usage *u)
     u->completion_tokens = (long)json_num(
         json_get(usage_obj, "completion_tokens"), u->completion_tokens);
     u->reasoning_tokens = (long)json_num(
-        json_get(usage_obj, "reasoning_tokens"), u->reasoning_tokens);
+        json_get(usage_obj, "reasoning_tokens"),
+        (long)json_num(json_get(usage_obj,
+                               "completion_tokens_details.reasoning_tokens"),
+        (long)json_num(json_get(usage_obj,
+                               "output_tokens_details.reasoning_tokens"),
+                       u->reasoning_tokens)));
 }
 
 /* Copies the top-level "model" of a response into u->model, if any. */
@@ -388,6 +393,10 @@ int api_responses_parse(const char *body, buf_t *out, buf_t *sources,
             json_get(u, "input_tokens"), usage->prompt_tokens);
         usage->completion_tokens = (long)json_num(
             json_get(u, "output_tokens"), usage->completion_tokens);
+        usage->reasoning_tokens = (long)json_num(
+            json_get(u, "output_tokens_details.reasoning_tokens"),
+            (long)json_num(json_get(u, "reasoning_tokens"),
+                           usage->reasoning_tokens));
         read_model(v, usage);
     }
     json_doc_free(doc);
