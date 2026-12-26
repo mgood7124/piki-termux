@@ -411,10 +411,8 @@ static int agent_turn(const provider_t *pv, const char *model,
     int ret = -1;
     int first = 1;
 
-    if (usage) {
-        usage->prompt_tokens = 0;
-        usage->completion_tokens = 0;
-    }
+    if (usage)
+        memset(usage, 0, sizeof *usage);
     buf_init(&schema);
     buf_putc(&schema, '[');
     if (with_tools)
@@ -484,6 +482,8 @@ static int agent_turn(const provider_t *pv, const char *model,
             if (usage) {
                 usage->prompt_tokens += step_u.prompt_tokens;
                 usage->completion_tokens += step_u.completion_tokens;
+                usage->reasoning_tokens += step_u.reasoning_tokens;
+                usage->requests += step_u.requests;
                 if (step_u.model[0])
                     memcpy(usage->model, step_u.model,
                            sizeof usage->model);
@@ -798,6 +798,7 @@ static void send_user_turn(repl_state *st)
         size_t before = st->chat->bytes;
         chat_msg *win;
         buf_t summary;
+        token_usage compact_usage = {0};
         size_t wn;
 
         win = malloc((st->chat->n + 2) * sizeof *win);
@@ -810,8 +811,12 @@ static void send_user_turn(repl_state *st)
                               "questions. Plain text, no preamble.";
             wn++;
             buf_init(&summary);
-            rc = api_chat(st->pv, st->model, win, wn, &summary,
-                          err, sizeof err);
+            rc = api_chat(st->pv, st->model, win, wn, &compact_usage,
+                          &summary, err, sizeof err);
+            st->request_count += compact_usage.requests;
+            st->sent_total += compact_usage.prompt_tokens;
+            st->recv_total += compact_usage.completion_tokens;
+            st->reasoning_total += compact_usage.reasoning_tokens;
             if (rc == 0) {
                 chat_compact_apply(st->chat,
                                    summary.data ? summary.data : "", 4);
@@ -927,10 +932,10 @@ static void send_user_turn(repl_state *st)
         tu.completion_tokens = (long)(reply_bytes / (size_t)bpt);
         st->usage_est = 1;
     }
-    st->sent_total += tu.prompt_tokens + tu.reasoning_tokens;
+    st->sent_total += tu.prompt_tokens;
     st->recv_total += tu.completion_tokens;
     st->reasoning_total += tu.reasoning_tokens;
-    st->request_count++;
+    st->request_count += tu.requests;
     if (got_reply && tu.model[0]) {
         /* a router picked a different model than the one requested:
          * say so once here (the status line keeps showing it) */
@@ -1024,6 +1029,7 @@ static int handle_command(repl_state *st, char *line)
             size_t before = c->bytes, wn;
             chat_msg *win;
             buf_t summary;
+            token_usage compact_usage = {0};
 
             win = malloc((c->n + 2) * sizeof *win);
             if (!win) {
@@ -1040,8 +1046,8 @@ static int handle_command(repl_state *st, char *line)
             printf("%s[compacting...]%s\n", C_DIM, C_RESET);
             fflush(stdout);
             buf_init(&summary);
-            rc = api_chat(st->pv, st->model, win, wn, &summary,
-                          err, sizeof err);
+            rc = api_chat(st->pv, st->model, win, wn, &compact_usage,
+                          &summary, err, sizeof err);
             if (rc == 0) {
                 chat_compact_apply(c, summary.data ? summary.data : "",
                                    4);
@@ -1056,6 +1062,10 @@ static int handle_command(repl_state *st, char *line)
             } else {
                 fprintf(stderr, "piki: %s\n", err);
             }
+            st->request_count += compact_usage.requests;
+            st->sent_total += compact_usage.prompt_tokens;
+            st->recv_total += compact_usage.completion_tokens;
+            st->reasoning_total += compact_usage.reasoning_tokens;
             buf_free(&summary);
             free(win);
         }
