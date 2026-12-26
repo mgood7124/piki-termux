@@ -611,7 +611,8 @@ static int agent_turn(const provider_t *pv, const char *model,
                          "the user declined to run this action");
             }
 
-            append_agent_tool_result(&msgs, &first,\n                                     result.data ? result.data : "");
+            append_agent_tool_result(&msgs, &first,
+                                     result.data ? result.data : "");
             /* note: tool messages need tool_call_id; we add it by hand
              * because append_msg_json does not include it */
             msgs.len--;         /* remove the '}' */
