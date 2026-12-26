@@ -5,9 +5,9 @@ no runtime dependencies**. Designed to run anywhere, including old 32-bit
 laptops (Linux i686) and Haiku OS. Verified on real hardware: an Acer
 Aspire One 32-bit netbook with 1 GB of RAM.
 
-Talks to any OpenAI-compatible API endpoint: OpenRouter (by default),
-**Meta Model API** (api.meta.ai), and local servers like **Ollama** or
-**llama.cpp** (`llama-server`).
+Talks to OpenAI-compatible API endpoints: OpenRouter (by default), the
+**OpenAI GPT API** (`--gpt`), **Meta Model API** (api.meta.ai), and local
+servers like **Ollama** or **llama.cpp** (`llama-server`).
 
 - Written in C99. Only build dependency: OpenSSL (for TLS).
 - Release binaries are **static** (musl + embedded OpenSSL): a single
@@ -138,6 +138,11 @@ source on real 32-bit Haiku hardware.
 url = https://openrouter.ai/api/v1
 key = sk-or-...
 
+[provider "openai"]
+url = https://api.openai.com/v1
+key = sk-...
+model = gpt-5-mini
+
 [provider "ollama"]
 url = http://192.168.1.10:11434/v1    ; no key: plain HTTP, no auth
 model = llama3.2                      ; default model for this provider
@@ -179,7 +184,7 @@ upload time; there is no tokenizer, so it is estimated at ~4 bytes per token.
 
 Environment variables (override the config):
 
-- `OPENROUTER_API_KEY` — key for the `openrouter` provider.
+- `OPENROUTER_API_KEY` — key for the `openrouter` provider.\n- `OPENAI_API_KEY` — key used by `piki --gpt` (OpenAI API billing applies).
 - `PIKI_BASE_URL` — alternative endpoint, e.g. `http://host:11434/v1`.
 - `NO_COLOR` — any non-empty value disables colors and the lightweight
   markdown rendering (bold, dimmed code) of the replies.
