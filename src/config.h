@@ -52,6 +52,8 @@ typedef struct {
     int check_updates;        /* 0 disables the daily release check */
     char search_engine[16];   /* [search] engine: ddg|brave ("" = ddg) */
     char search_key[256];     /* [search] key (engines that need one) */
+    int reasoning_effort;     /* 0 unset, 1 low, 2 medium, 3 high */
+    int auto_compact;         /* 0 off, 1 auto-compact near context limit */
 } config_t;
 
 void config_defaults(config_t *c);

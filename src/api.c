@@ -15,7 +15,7 @@
 
 static void build_body(buf_t *b, const char *model,
                        const chat_msg *msgs, size_t nmsgs,
-                       int stream, int web)
+                       int stream, int web, int reasoning_effort)
 {
     size_t i;
 
@@ -35,12 +35,17 @@ static void build_body(buf_t *b, const char *model,
     buf_puts(b, "]");
     if (stream)   /* ask for token usage in the final SSE event */
         buf_puts(b, ",\"stream_options\":{\"include_usage\":true}");
+    if (reasoning_effort)
+        buf_printf(b, ",\"reasoning_effort\":\"%s\"",
+                   reasoning_effort == 1 ? "low" :
+                   reasoning_effort == 2 ? "medium" : "high");
     if (web)
         buf_puts(b, WEB_PLUGIN);
     buf_putc(b, '}');
 }
 
-/* Reads prompt_tokens/completion_tokens from a "usage" object into u. */
+/* Reads prompt_tokens/completion_tokens/reasoning_tokens from a "usage"
+ * object into u. */
 static void read_usage(json_val *usage_obj, token_usage *u)
 {
     if (!usage_obj || !u)
@@ -49,6 +54,8 @@ static void read_usage(json_val *usage_obj, token_usage *u)
         json_get(usage_obj, "prompt_tokens"), u->prompt_tokens);
     u->completion_tokens = (long)json_num(
         json_get(usage_obj, "completion_tokens"), u->completion_tokens);
+    u->reasoning_tokens = (long)json_num(
+        json_get(usage_obj, "reasoning_tokens"), u->reasoning_tokens);
 }
 
 /* Copies the top-level "model" of a response into u->model, if any. */
@@ -209,7 +216,7 @@ int api_chat(const provider_t *pv, const char *model,
     buf_init(&body);
     buf_init(&path);
     buf_init(&resp);
-    build_body(&body, model, msgs, nmsgs, 0, 0);
+    build_body(&body, model, msgs, nmsgs, 0, 0, pv->reasoning_effort);
     buf_printf(&path, "%s/chat/completions", pv->base_path);
 
     rc = api_send(pv, path.data, body.data, body.len, 0, &c, &r,
@@ -334,8 +341,19 @@ int api_responses_parse(const char *body, buf_t *out, buf_t *sources,
         json_val *content;
         const char *type = json_str(json_get(item, "type"));
 
-        if (!type || strcmp(type, "message") != 0)
-            continue;   /* web_search_call, reasoning, ... */
+        if (!type)
+            continue;
+        if (strcmp(type, "reasoning") == 0) {
+            /* a hidden reasoning/thought block; capture its text */
+            const char *rtext = json_str(json_get(item, "reasoning.content"));
+            if (!rtext)
+                rtext = json_str(json_get(item, "content"));
+            if (rtext && *rtext)
+                buf_puts(out, rtext);
+            continue;
+        }
+        if (strcmp(type, "message") != 0)
+            continue;   /* web_search_call, ... */
         content = json_get(item, "content");
         if (!content || content->type != JSON_ARR)
             continue;
@@ -674,6 +692,7 @@ done:
 void api_turn_init(api_turn *t)
 {
     buf_init(&t->content);
+    buf_init(&t->reasoning);
     t->calls = NULL;
     t->ncalls = 0;
 }
@@ -683,6 +702,7 @@ void api_turn_free(api_turn *t)
     size_t i;
 
     buf_free(&t->content);
+    buf_free(&t->reasoning);
     for (i = 0; i < t->ncalls; i++) {
         free(t->calls[i].id);
         free(t->calls[i].name);
@@ -735,6 +755,10 @@ int api_agent_turn(const provider_t *pv, const char *model,
         buf_puts(&body, ",\"tools\":");
         buf_puts(&body, tools_json);
     }
+    if (pv->reasoning_effort)
+        buf_printf(&body, ",\"reasoning_effort\":\"%s\"",
+                   pv->reasoning_effort == 1 ? "low" :
+                   pv->reasoning_effort == 2 ? "medium" : "high");
     if (web)
         buf_puts(&body, WEB_PLUGIN);
     buf_putc(&body, '}');
@@ -761,8 +785,8 @@ int api_agent_turn(const provider_t *pv, const char *model,
 
     {
         json_val *v = json_parse(resp.data, &doc, err, errlen);
-        json_val *msg, *content, *calls;
-        const char *cs;
+        json_val *msg, *content, *reasoning, *calls;
+        const char *cs, *rs;
 
         if (!v)
             goto done;
@@ -777,6 +801,11 @@ int api_agent_turn(const provider_t *pv, const char *model,
         cs = json_str(content);
         if (cs)
             buf_puts(&out->content, cs);
+
+        reasoning = json_get(msg, "reasoning");
+        rs = json_str(reasoning);
+        if (rs)
+            buf_puts(&out->reasoning, rs);
 
         calls = json_get(msg, "tool_calls");
         if (calls && calls->type == JSON_ARR && calls->u.arr.n) {
@@ -818,6 +847,7 @@ done:
 
 typedef struct {
     api_on_delta on_delta;
+    api_on_delta on_reasoning;
     void *user;
     int done;        /* we saw data: [DONE] */
     int got_error;   /* the stream carried {"error":...} */
@@ -858,6 +888,15 @@ static int on_event(const char *data, void *user)
         if (rc)
             sc->user_stop = 1;
     }
+    /* reasoning/thought blocks arrive as a separate delta field */
+    if (sc->on_reasoning) {
+        const char *r = json_str(json_get(v, "choices.0.delta.reasoning"));
+        if (r && *r) {
+            rc = sc->on_reasoning(r, sc->user);
+            if (rc)
+                sc->user_stop = 1;
+        }
+    }
     json_doc_free(doc);
     return rc;
 }
@@ -865,8 +904,8 @@ static int on_event(const char *data, void *user)
 int api_chat_stream(const provider_t *pv, const char *model,
                     const chat_msg *msgs, size_t nmsgs, int web,
                     token_usage *usage,
-                    api_on_delta on_delta, void *user,
-                    char *err, size_t errlen)
+                    api_on_delta on_delta, api_on_delta on_reasoning,
+                    void *user, char *err, size_t errlen)
 {
     buf_t body, path, chunk;
     net_conn *c = NULL;
@@ -881,11 +920,12 @@ int api_chat_stream(const provider_t *pv, const char *model,
     sse_init(&sp);
     memset(&sc, 0, sizeof sc);
     sc.on_delta = on_delta;
+    sc.on_reasoning = on_reasoning;
     sc.user = user;
     sc.err = err;
     sc.errlen = errlen;
 
-    build_body(&body, model, msgs, nmsgs, 1, web);
+    build_body(&body, model, msgs, nmsgs, 1, web, pv->reasoning_effort);
     buf_printf(&path, "%s/chat/completions", pv->base_path);
 
     /* the 120 s inactivity timeout cuts off a server that stops

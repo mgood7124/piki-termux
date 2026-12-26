@@ -29,6 +29,7 @@ typedef struct {
     const char *base_path;   /* e.g. "/api/v1" or "/v1" */
     const char *api_key;     /* NULL = no Authorization */
     int web_kind;            /* api_web_kind */
+    int reasoning_effort;    /* 0 unset, 1 low, 2 medium, 3 high */
 } provider_t;
 
 typedef struct {
@@ -40,6 +41,7 @@ typedef struct {
 typedef struct {
     long prompt_tokens;
     long completion_tokens;
+    long reasoning_tokens;   /* tokens spent on hidden reasoning/thought */
     char model[128];   /* model the provider reports having used ("" if
                           omitted); differs from the request for routers
                           such as openrouter/auto */
@@ -76,13 +78,14 @@ int api_chat(const provider_t *pv, const char *model,
 typedef int (*api_on_delta)(const char *text, void *user);
 
 /* Chat with SSE streaming. web enables OpenRouter's web-search plugin;
- * usage (may be NULL) receives the token counts for this call.
+ * on_reasoning (may be NULL) receives reasoning/thought deltas as they
+ * arrive; usage (may be NULL) receives the token counts for this call.
  * 0 ok, -1 error (err), -2 interrupted. */
 int api_chat_stream(const provider_t *pv, const char *model,
                     const chat_msg *msgs, size_t nmsgs, int web,
                     token_usage *usage,
-                    api_on_delta on_delta, void *user,
-                    char *err, size_t errlen);
+                    api_on_delta on_delta, api_on_delta on_reasoning,
+                    void *user, char *err, size_t errlen);
 
 /* Lists the provider's models (GET {base}/models, supported by
  * OpenRouter, Ollama and llama-server): appends one id per line to out.
@@ -126,6 +129,7 @@ typedef struct {
 
 typedef struct {
     buf_t content;             /* assistant text (may be empty) */
+    buf_t reasoning;           /* hidden reasoning/thought block (may be empty) */
     api_tool_call *calls;
     size_t ncalls;
 } api_turn;

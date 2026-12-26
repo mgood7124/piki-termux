@@ -159,7 +159,9 @@ system = Answer in English.
 max_history = 40           ; messages sent per turn
 max_memory = 256           ; KB of history kept in RAM
 max_context_tokens = 8000  ; rough cap on what is sent per turn
-max_agent_steps = 12       ; tool-call rounds before asking to continue
+max_agent_steps = 6        ; tool-call rounds before asking to continue
+reasoning_effort = low     ; 0|low|medium|high — request thought blocks
+auto_compact = 1           ; 0|1 — auto-summarize old history near the limit
 check_updates = 1          ; 0 disables the daily release check
 ```
 
@@ -346,11 +348,12 @@ Line editing: ←/→ arrows, Home/End, ↑/↓ for history, Tab to complete
 commands, Ctrl-A/E/K/U/W. History persists in `~/.config/piki/history`.
 
 Above each prompt a status line shows the current directory, the active
-model, which modes are on, how full the context is, and the session token
-totals (`up` = prompt/sent, `dn` = completion/received):
+model, which modes are on, how full the context is, session token totals
+and a request counter (`up` = prompt/sent, `dn` = completion/received,
+`rn` = reasoning/thought tokens, `req` = model requests this session):
 
 ```
-~/git/piki-ai | claude-haiku-4.5 [tools] [web] | ctx 1208/8000 | up 1234 dn 567
+~/git/piki-ai | claude-haiku-4.5 [tools] [web] | ctx 1208/8000 | up 1234 dn 567 rn 890 | req 7
 ```
 
 `[tools]` and `[web]` appear only while those modes are enabled, so you can
@@ -360,6 +363,11 @@ search the web. `ctx` is the estimated size of the conversation against
 (or `/trim`) before older messages get dropped; it turns yellow at 75% and
 red at 90% of the budget.
 
+`req` is the visible request counter: each model turn (including summary
+requests from `/compact` and auto-compaction) increments it, so you can
+identify exactly where free requests are being consumed. `rn` shows
+reasoning/thought tokens spent by the model (shown as `~rn` when estimated).
+
 The line always fits on one row: on a narrow terminal it drops the model's
 vendor prefix, then shortens the path, then hides the context gauge, rather
 than wrapping and eating a second row of an 80x25 console. Token counts come
@@ -367,6 +375,30 @@ from the provider's usage accounting (OpenRouter reports them). When a
 provider does not report usage (some local servers), the counts are estimated
 at ~4 bytes per token and shown with a leading `~` (`up ~1234 dn ~567`) to
 tell them apart from real numbers.
+
+### Reasoning / thought blocks
+
+`reasoning_effort` (config key `reasoning_effort = low|medium|high`) tells the
+model to emit a hidden reasoning/thought block alongside its answer. piki
+renders these blocks dimmed with a `[thinking]` prefix so you can see the
+model's reasoning without it being mixed into the final answer. Reasoning
+tokens are tracked separately and shown as `rn` on the status line.
+
+This is the key to making free requests go further: instead of burning
+tokens on unstructured rambling before the answer, the model reasons
+compactly in a thought block and then gives a concise response.
+
+### Context management
+
+`auto_compact` (default `1`) automatically asks the model to summarize old
+history into a single message once the conversation nears the context
+budget (`max_context_tokens`). This keeps later turns cheap: only the
+summary plus the most recent messages are sent, not the full transcript.
+
+`/compact` does the same on demand. `/trim <n>` keeps only the last `n`
+messages. Smart trimming prefers to keep user and assistant messages and
+drops transient tool results first when the byte budget forces cuts, so
+irrelevant history is not resent turn after turn.
 
 ### Tool use
 

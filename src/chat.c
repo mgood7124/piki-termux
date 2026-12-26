@@ -160,6 +160,8 @@ size_t chat_window(const chat_t *c, size_t max_msgs, size_t max_bytes,
                    chat_msg *out, size_t outcap)
 {
     size_t k = c->n, w = 0, start, i, used = 0;
+    size_t *idx;
+    size_t ni, keep;
 
     if (k > max_msgs)
         k = max_msgs;
@@ -172,24 +174,90 @@ size_t chat_window(const chat_t *c, size_t max_msgs, size_t max_bytes,
     if (k > outcap - w)
         k = outcap - w;
 
-    if (max_bytes) {
-        size_t fit = 0;
+    idx = malloc(k * sizeof *idx);
+    if (!idx) {
+        /* fall back to plain newest-first */
+        if (max_bytes) {
+            size_t fit = 0;
 
-        /* walk newest-first, keeping what fits; the newest always goes */
-        for (i = 0; i < k; i++) {
-            size_t len = strlen(c->msgs[c->n - 1 - i].content);
+            for (i = 0; i < k; i++) {
+                size_t len = strlen(c->msgs[c->n - 1 - i].content);
 
-            if (fit && used + len > max_bytes)
-                break;
-            used += len;
-            fit++;
+                if (fit && used + len > max_bytes)
+                    break;
+                used += len;
+                fit++;
+            }
+            k = fit;
         }
-        k = fit;
+        start = c->n - k;
+        for (i = 0; i < k; i++)
+            out[w++] = c->msgs[start + i];
+        return w;
     }
 
-    start = c->n - k;
+    /* Smart trimming: walk newest-first, but keep user/assistant messages
+     * ahead of tool results when the byte budget forces drops. Tool results
+     * are transient and less relevant to resend than the conversation
+     * itself. */
     for (i = 0; i < k; i++)
-        out[w++] = c->msgs[start + i];
+        idx[i] = c->n - 1 - i;   /* newest first */
+
+    /* Stable partition: user/assistant messages first (preserving order),
+     * then tool messages. We walk newest-first so idx is already newest
+     * first; just reorder so user/assistant come before tool within the
+     * same age tier. */
+    {
+        size_t a = 0, b = k;
+        size_t *tmp = malloc(k * sizeof *tmp);
+
+        if (tmp) {
+            for (i = 0; i < k; i++) {
+                const char *role = c->msgs[idx[i]].role;
+                int is_tool = strcmp(role, "tool") == 0;
+
+                if (is_tool)
+                    tmp[--b] = idx[i];
+                else
+                    tmp[a++] = idx[i];
+            }
+            memcpy(idx, tmp, k * sizeof *idx);
+            free(tmp);
+        }
+    }
+
+    if (max_bytes) {
+        keep = 0;
+        used = 0;
+        for (i = 0; i < k; i++) {
+            size_t len = strlen(c->msgs[idx[i]].content);
+
+            if (keep && used + len > max_bytes)
+                break;
+            used += len;
+            keep++;
+        }
+        k = keep;
+    }
+
+    /* Write out in original (oldest-to-newest) order for the selected
+     * subset: sort the kept indices ascending. */
+    for (ni = 0; ni < k; ni++) {
+        size_t best = ni;
+
+        for (i = ni + 1; i < k; i++)
+            if (idx[i] < idx[best])
+                best = i;
+        if (best != ni) {
+            size_t t = idx[ni];
+            idx[ni] = idx[best];
+            idx[best] = t;
+        }
+    }
+    for (i = 0; i < k; i++)
+        out[w++] = c->msgs[idx[i]];
+
+    free(idx);
     return w;
 }
 

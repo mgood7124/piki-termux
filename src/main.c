@@ -170,6 +170,8 @@ typedef struct {
     int last_was_nl;
     int got_any;
     buf_t acc;
+    buf_t reasoning_acc;   /* accumulated reasoning/thought text */
+    int reasoning_open;    /* currently rendering a thought block */
     md_state md;
     buf_t rend;   /* scratch for the rendered bytes of one delta */
 } print_ctx;
@@ -189,6 +191,27 @@ static int print_delta(const char *text, void *user)
         pc->last_was_nl = text[n - 1] == '\n';
         pc->got_any = 1;
     }
+    return 0;
+}
+
+/* Renders a reasoning/thought delta dimmed so it is visibly distinct from
+ * the final answer. */
+static int print_reasoning(const char *text, void *user)
+{
+    print_ctx *pc = user;
+    size_t n = strlen(text);
+
+    if (!pc->reasoning_open) {
+        printf("%s[thinking]%s ", C_DIM, C_RESET);
+        fflush(stdout);
+        pc->reasoning_open = 1;
+    }
+    if (n) {
+        fwrite(text, 1, n, stdout);
+        fflush(stdout);
+        pc->last_was_nl = text[n - 1] == '\n';
+    }
+    buf_puts(&pc->reasoning_acc, text);
     return 0;
 }
 
@@ -231,10 +254,16 @@ static int stream_turn(const provider_t *pv, const char *model,
     wn = chat_window(chat, lim.max_msgs, lim.max_bytes, win, chat->n + 1);
     memset(pc, 0, sizeof *pc);
     buf_init(&pc->acc);
+    buf_init(&pc->reasoning_acc);
     buf_init(&pc->rend);
     md_init(&pc->md, use_color);
-    rc = api_chat_stream(pv, model, win, wn, web, usage, print_delta, pc,
-                         err, errlen);
+    rc = api_chat_stream(pv, model, win, wn, web, usage, print_delta,
+                         print_reasoning, pc, err, errlen);
+    /* close any open thought block */
+    if (pc->reasoning_open) {
+        putchar('\n');
+        fflush(stdout);
+    }
     /* flush held-back marker bytes; reset the color if a mode is open
      * (also after an interrupt, so the terminal is not left dim) */
     buf_reset(&pc->rend);
@@ -620,9 +649,12 @@ typedef struct {
     long max_agent_steps;
     int tools_on;
     int web;
+    int auto_compact;
     long sent_total;   /* prompt tokens accumulated this session */
     long recv_total;   /* completion tokens accumulated this session */
+    long reasoning_total; /* reasoning tokens accumulated this session */
     int usage_est;     /* totals include estimated counts (shown as ~) */
+    long request_count; /* model requests made this session */
     char last_model[128]; /* model the last reply came from ("" = none);
                              shown when it differs from the request, as
                              with routers such as openrouter/auto */
@@ -757,6 +789,45 @@ static void send_user_turn(repl_state *st)
     size_t sent_bytes, reply_bytes;
     int got_reply, rc;
 
+    /* Automatic context compaction: when the history is nearing the send
+     * budget and there is enough to summarize, ask the model to compress
+     * the older part into one message so later turns stay cheap. */
+    if (st->auto_compact && st->lim.max_bytes && st->chat->n > 6 &&
+        st->chat->bytes > st->lim.max_bytes * 3 / 4) {
+        size_t before = st->chat->bytes;
+        chat_msg *win;
+        buf_t summary;
+        size_t wn;
+
+        win = malloc((st->chat->n + 2) * sizeof *win);
+        if (win) {
+            wn = chat_window(st->chat, st->lim.max_msgs,
+                             st->lim.max_bytes, win, st->chat->n + 1);
+            win[wn].role = "user";
+            win[wn].content = "Summarize the conversation above "
+                              "compactly: decisions, facts, open "
+                              "questions. Plain text, no preamble.";
+            wn++;
+            buf_init(&summary);
+            rc = api_chat(st->pv, st->model, win, wn, &summary,
+                          err, sizeof err);
+            if (rc == 0) {
+                chat_compact_apply(st->chat,
+                                   summary.data ? summary.data : "", 4);
+                printf("%s[auto-compacted %lu -> %lu bytes]%s\n", C_DIM,
+                       (unsigned long)before,
+                       (unsigned long)st->chat->bytes, C_RESET);
+            } else if (rc == -2) {
+                net_interrupt = 0;
+                fprintf(stderr, "%s[interrupted]%s\n", C_DIM, C_RESET);
+            } else {
+                fprintf(stderr, "piki: %s\n", err);
+            }
+            buf_free(&summary);
+            free(win);
+        }
+    }
+
     /* what this turn will send, for the no-usage fallback below */
     sent_bytes = st->chat->bytes;
     if (st->lim.max_bytes && sent_bytes > st->lim.max_bytes)
@@ -837,7 +908,14 @@ static void send_user_turn(repl_state *st)
             fprintf(stderr, "piki: %s\n", err);
             chat_pop(st->chat);
         }
+        /* fall back to estimating reasoning tokens from the visible
+         * thought block when the provider reports none */
+        if (got_reply && tu.prompt_tokens == 0 && tu.completion_tokens == 0) {
+            int bpt = bytes_per_token(st->model);
+            tu.reasoning_tokens = (long)(pc.reasoning_acc.len / (size_t)bpt);
+        }
         buf_free(&pc.acc);
+        buf_free(&pc.reasoning_acc);
     }
 
     /* Providers that omit usage: fall back to per-model bytes/token
@@ -848,8 +926,10 @@ static void send_user_turn(repl_state *st)
         tu.completion_tokens = (long)(reply_bytes / (size_t)bpt);
         st->usage_est = 1;
     }
-    st->sent_total += tu.prompt_tokens;
+    st->sent_total += tu.prompt_tokens + tu.reasoning_tokens;
     st->recv_total += tu.completion_tokens;
+    st->reasoning_total += tu.reasoning_tokens;
+    st->request_count++;
     if (got_reply && tu.model[0]) {
         /* a router picked a different model than the one requested:
          * say so once here (the status line keeps showing it) */
@@ -1548,7 +1628,7 @@ static const char *short_model(const char *m)
 static void print_status(const repl_state *st)
 {
     char cwd[1024], rel[1040], p2[1040], p1[1040];
-    char up[24], dn[24], ctx[96];
+    char up[24], dn[24], rn[24], ctx[96], req[32];
     const char *home = getenv("HOME");
     const char *dir, *dirs[3], *models[2], *est, *shown;
     char mfull[300], mshort[300];
@@ -1590,6 +1670,8 @@ static void print_status(const repl_state *st)
     est = st->usage_est ? "~" : "";
     fmt_count(up, sizeof up, st->sent_total);
     fmt_count(dn, sizeof dn, st->recv_total);
+    fmt_count(rn, sizeof rn, st->reasoning_total);
+    snprintf(req, sizeof req, "%ld", st->request_count);
 
     /* How full the context is, so truncation never comes as a surprise.
      * Near the limit the gauge turns yellow (75%) then red (90%); the
@@ -1624,11 +1706,11 @@ static void print_status(const repl_state *st)
         for (i = 0; i < 2; i++) {
             for (j = 0; j < 3; j++) {
                 buf_reset(&line);
-                buf_printf(&line, "%s | %s%s%s%s | up %s%s dn %s%s",
+                buf_printf(&line, "%s | %s%s%s%s | up %s%s dn %s%s rn %s | req %s",
                            dirs[j], models[i],
                            st->tools_on ? " [tools]" : "",
                            st->web ? " [web]" : "",
-                           k ? "" : ctx, est, up, est, dn);
+                           k ? "" : ctx, est, up, est, dn, rn, req);
                 vis = line.len - (k ? 0 : ctx_invis);
                 if ((int)vis <= width)
                     goto fits;
@@ -2015,6 +2097,7 @@ int main(int argc, char **argv)
     }
 
     pv.web_kind = provider_web_kind(pv.host, prov_web);
+    pv.reasoning_effort = cfg.reasoning_effort;
 
     /* model precedence: -m > provider's model > built-in */
     if (!model[0])
@@ -2175,8 +2258,11 @@ int main(int argc, char **argv)
         st.max_agent_steps = cfg.max_agent_steps;
         st.tools_on = tools_on;
         st.web = web;
+        st.auto_compact = cfg.auto_compact;
         st.sent_total = 0;
         st.recv_total = 0;
+        st.reasoning_total = 0;
+        st.request_count = 0;
         st.usage_est = 0;
         st.chat_name[0] = '\0';
         st.session_path = spath[0] ? spath : NULL;

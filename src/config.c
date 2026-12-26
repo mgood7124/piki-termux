@@ -18,8 +18,10 @@ void config_defaults(config_t *c)
     c->max_history = 40;
     c->max_memory = 256;          /* KB */
     c->max_context_tokens = 8000;
-    c->max_agent_steps = 12;
+    c->max_agent_steps = 6;
     c->check_updates = 1;
+    c->reasoning_effort = 0;
+    c->auto_compact = 1;
 }
 
 static char *trim(char *s)
@@ -178,6 +180,28 @@ int config_parse(config_t *c, const char *text, char *err, size_t errlen)
                     c->check_updates = 1;
                 } else {
                     seterr(err, errlen, "invalid check_updates", lineno);
+                    return -1;
+                }
+            } else if (strcmp(key, "reasoning_effort") == 0) {
+                if (strcmp(val, "0") == 0 || !*val) {
+                    c->reasoning_effort = 0;
+                } else if (strcmp(val, "low") == 0) {
+                    c->reasoning_effort = 1;
+                } else if (strcmp(val, "medium") == 0) {
+                    c->reasoning_effort = 2;
+                } else if (strcmp(val, "high") == 0) {
+                    c->reasoning_effort = 3;
+                } else {
+                    seterr(err, errlen, "invalid reasoning_effort", lineno);
+                    return -1;
+                }
+            } else if (strcmp(key, "auto_compact") == 0) {
+                if (strcmp(val, "0") == 0) {
+                    c->auto_compact = 0;
+                } else if (strcmp(val, "1") == 0) {
+                    c->auto_compact = 1;
+                } else {
+                    seterr(err, errlen, "invalid auto_compact", lineno);
                     return -1;
                 }
             }
