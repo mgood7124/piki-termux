@@ -400,7 +400,7 @@ static int confirm(const char *what)
  * resent on every subsequent tool round, so very large file/search output
  * multiplies prompt tokens. Keep both ends and make the omission explicit;
  * the user can request a narrower read/search for the missing section. */
-#define AGENT_TOOL_CONTEXT_MAX 6000
+#define AGENT_TOOL_CONTEXT_MAX 4000
 
 static void append_agent_tool_result(buf_t *msgs, int *first,
                                      const char *content)
@@ -413,7 +413,7 @@ static void append_agent_tool_result(buf_t *msgs, int *first,
     }
 
     {
-        const size_t head = 4500;
+        const size_t head = 3000;
         const size_t tail = AGENT_TOOL_CONTEXT_MAX - head;
         buf_t clipped;
 
