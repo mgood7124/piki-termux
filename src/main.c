@@ -2100,7 +2100,7 @@ int main(int argc, char **argv)
 
         if (pv.use_tls && !pv.api_key && strcmp(name, "kilo") != 0) {
             fprintf(stderr, "piki: missing API key for provider %s "
-                    "(config or OPENROUTER_API_KEY / KILO_API_KEY)\n", name);
+                    "(config or the provider API-key environment variable)\n", name);
             return 1;
         }
         if (strcmp(name, "kilo") == 0 && !pv.api_key) {
