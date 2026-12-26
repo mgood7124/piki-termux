@@ -71,12 +71,13 @@ int main(void)
     check_render("a * b", "a " DIM "*" RESET " b");
     check_render("a_b", "a" DIM "_" RESET "b");
 
-    /* fenced block: dim from the opening fence to the closing one;
-     * markers inside are literal */
+    /* fenced blocks use a dimmed box; markers inside are literal */
     check_render("```\na_`b **c\n```\n",
-                 DIM "```\na_`b **c\n```" RESET "\n");
+                 DIM "┌─ ```\n" DIM "│ " RESET DIM
+                 "a_`b **c" DIM "\n└" RESET "\n");
     check_render("see:\n```c\nint x;\n```\ndone",
-                 "see:\n" DIM "```c\nint x;\n```" RESET "\ndone");
+                 "see:\n" DIM "┌─ ```c\n" DIM "│ " RESET DIM
+                 "int x;" DIM "\n└" RESET "\ndone");
 
     /* three backticks NOT at line start are literal, not a fence */
     check_render("a```b", "a```b");
@@ -94,7 +95,8 @@ int main(void)
     /* unclosed modes are reset by md_finish */
     check_render("**x", BOLD "**x" RESET);
     check_render("`x", DIM "`x" RESET);
-    check_render("```\nx", DIM "```\nx" RESET);
+    check_render("```\nx",
+                 DIM "┌─ ```\n" DIM "│ " RESET DIM "x" RESET);
 
     /* trailing lone backtick is flushed (and reset) by md_finish */
     check_render("x`", "x" DIM "`" RESET);
