@@ -160,6 +160,21 @@ int main(void)
         chat_free(&c);
     }
 
+    /* --- smart trimming prefers conversation over large tool output --- */
+    {
+        chat_init(&c);
+        chat_add(&c, "user", "old");
+        chat_add(&c, "assistant", "answer");
+        chat_add(&c, "tool", "a very large tool result");
+        chat_add(&c, "user", "new");
+        n = chat_window(&c, 40, 9, win, 16);
+        CHECK(n == 3);
+        CHECK(strcmp(win[0].content, "old") == 0);
+        CHECK(strcmp(win[1].content, "answer") == 0);
+        CHECK(strcmp(win[2].content, "new") == 0);
+        chat_free(&c);
+    }
+
     /* --- trim: keeps only the newest n, system untouched --- */
     {
         chat_init(&c);
