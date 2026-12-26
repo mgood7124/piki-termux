@@ -21,7 +21,7 @@ void config_defaults(config_t *c)
     c->max_agent_steps = 6;
     c->check_updates = 1;
     c->reasoning_effort = 0;
-    c->auto_compact = 1;
+    c->auto_compact = 0;
 }
 
 static char *trim(char *s)
