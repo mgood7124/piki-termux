@@ -1,0 +1,162 @@
+name: CI
+
+# Runs ONLY on version tags vX.Y.Z (e.g. v0.5.0) — not on branch pushes or PRs.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write   # needed to create releases on tags
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install OpenSSL dev
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - name: Run test suite
+        run: make test
+
+  static-binaries:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+
+      # Build inside Alpine (musl + static OpenSSL) — one container per arch.
+      # No external toolchain download; the amd64 runner executes the i386
+      # container natively. Matches `make static` from the Makefile.
+      - name: Build static binaries (musl)
+        run: |
+          mkdir -p dist
+          build() {  # $1 arch  $2 image  $3 platform
+            docker run --rm --platform "$3" -v "$PWD":/src -w /src "$2" sh -c '
+              apk add --no-cache gcc make musl-dev openssl-dev \
+                openssl-libs-static zlib-static pkgconf binutils &&
+              make clean &&
+              make static LIBS="$(pkg-config --static --libs openssl)" &&
+              strip build/piki-static'
+            cp build/piki-static "dist/piki-linux-$1"
+          }
+          build x86_64 alpine:3.20      linux/amd64
+          build i686   i386/alpine:3.20 linux/386
+
+      - name: Smoke test
+        run: |
+          file dist/piki-linux-x86_64 | grep -q 'ELF 64-bit.*statically linked'
+          file dist/piki-linux-i686   | grep -q 'ELF 32-bit.*statically linked'
+          ./dist/piki-linux-x86_64 --version
+          ./dist/piki-linux-i686 --version
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: piki-linux-binaries
+          path: dist/piki-linux-*
+
+  # Native Haiku build inside a QEMU VM. The binary links dynamically against
+  # Haiku's own libs (libssl from the openssl3 package, libnetwork), so the
+  # target system needs `pkgman install openssl3` — no static musl trick here.
+  haiku-binary:
+    runs-on: ubuntu-latest
+    needs: test
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and test on Haiku r1beta5 (x86-64)
+        uses: cross-platform-actions/action@v1.4.0
+        with:
+          operating_system: haiku
+          architecture: x86-64
+          version: 'r1beta5'
+          run: |
+            uname -a
+            pkgman install -y openssl3_devel
+            make
+            strip build/piki
+            ./build/piki --version
+
+      - name: Collect binary
+        run: |
+          mkdir -p dist
+          cp build/piki dist/piki-haiku-x86_64
+          file dist/piki-haiku-x86_64 | grep -q 'ELF 64-bit'
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: piki-haiku-binary
+          path: dist/piki-haiku-*
+
+  release:
+    runs-on: ubuntu-latest
+    needs: [static-binaries, haiku-binary]
+    steps:
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # --generate-notes appends the auto-generated changelog after this body.
+      - name: Write install notes
+        run: |
+          cat > notes.md <<'EOF'
+          ## Installation
+
+          Download the binary for your platform, make it executable, and put it
+          somewhere in your `PATH`:
+
+          ```sh
+          chmod +x piki-linux-x86_64
+          mv piki-linux-x86_64 ~/.local/bin/piki   # or /usr/local/bin/piki
+          piki
+          ```
+
+          | Binary | Platform | Notes |
+          |---|---|---|
+          | `piki-linux-x86_64` | Linux 64-bit | Fully static — no dependencies, runs on any distro |
+          | `piki-linux-i686` | Linux 32-bit (i686) | Fully static — for old 32-bit machines |
+          | `piki-haiku-x86_64` | Haiku x86-64 | Dynamically linked — run `pkgman install openssl3` first |
+
+          On first run, set your API key in `~/.config/piki/config` (see the
+          [README](https://github.com/${GH_REPO}#configuration)) or point
+          `PIKI_BASE_URL` at a local server such as Ollama or llama-server.
+
+          **Haiku 32-bit (x86):** no prebuilt binary — GitHub Actions can only
+          virtualize the x86-64 flavor of Haiku, so the 32-bit build must be
+          compiled from source on the target machine:
+
+          ```sh
+          pkgman install openssl3_devel gcc_x86
+          git clone https://github.com/${GH_REPO}.git
+          cd piki-ai
+          make
+          ```
+
+          The default `cc` on Haiku x86 is the legacy gcc2 kept for BeOS ABI
+          compatibility and cannot build piki (no `-std=c99`); the `gcc_x86`
+          package provides the modern compiler the Makefile switches to on
+          its own. This has been built and run from source on real 32-bit
+          Haiku hardware. Also on Haiku, `XDG_CONFIG_HOME` is set by the OS
+          (usually to `/boot/home/config/settings`), so the config file
+          lives at `.../settings/piki/config` rather than under `~/.config`.
+          EOF
+          sed -i "s|\${GH_REPO}|$GH_REPO|" notes.md
+        env:
+          GH_REPO: ${{ github.repository }}
+
+      - name: Create release with binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/piki-linux-x86_64 dist/piki-linux-i686 dist/piki-haiku-x86_64 \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes
