@@ -93,8 +93,22 @@ sudo slackpkg install gcc make binutils openssl ca-certificates
 ### Development build (dynamic, uses the system OpenSSL)
 
 ```sh
-make           # produces build/piki
-make test      # runs all suites (normal + AddressSanitizer)
+make           # produces build/piki (TCC on Termux)
+make test      # optional local tests (normal + AddressSanitizer/UBSan)
+```
+
+CI keeps the Termux/TCC compile and executable smoke test as the required
+check. The full Clang test suite runs separately as a non-blocking workflow:
+test failures are reported but do not prevent routine commits while the
+suite is being maintained. Run `make test CC=clang` locally when changing
+code or before a release.
+
+TCC does not implement the GCC/Clang fortification builtins used by
+glibc-style `_FORTIFY_SOURCE` headers. The TCC Makefile configuration
+therefore disables header fortification for that compiler and
+`tcc_compat.h` maps the compiler's `__builtin___*_chk` calls to their
+ordinary libc equivalents. This is a compatibility fallback, **not** runtime
+buffer-overflow checking; use Clang/GCC with sanitizers for that coverage.
 ```
 
 ### Static release build (musl + static OpenSSL)
