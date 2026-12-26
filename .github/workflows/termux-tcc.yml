@@ -26,8 +26,7 @@ jobs:
         run: |
           docker run --rm \
             --volume "$PWD:/workspace:ro" \
-            --entrypoint /bin/sh \
-            termux/termux-docker:x86_64 -lc '
+            termux/termux-docker:x86_64 bash -lc '
               set -eu
               pkg update -y
               pkg install -y tcc make openssl
@@ -38,5 +37,4 @@ jobs:
               make clean
               make
               ./build/piki --version
-              ./build/tlsprobe --help >/dev/null 2>&1 || true
             '
