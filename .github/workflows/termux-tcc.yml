@@ -30,9 +30,9 @@ jobs:
               set -eu
               pkg update -y
               pkg install -y tcc make openssl
-              mkdir -p "$HOME/piki-termux"
-              cp -R /workspace/. "$HOME/piki-termux/"
-              cd "$HOME/piki-termux"
+              mkdir -p "$PREFIX/tmp/piki-termux"
+              cp -R /workspace/. "$PREFIX/tmp/piki-termux/"
+              cd "$PREFIX/tmp/piki-termux"
               printf "Compiler: "
               tcc --version | head -n 1
               make clean
