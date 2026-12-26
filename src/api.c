@@ -210,7 +210,7 @@ static int api_send(const provider_t *pv, const char *path,
 
 int api_chat(const provider_t *pv, const char *model,
              const chat_msg *msgs, size_t nmsgs,
-             buf_t *out, char *err, size_t errlen)
+             token_usage *usage, buf_t *out, char *err, size_t errlen)
 {
     buf_t body, path, resp;
     net_conn *c = NULL;
@@ -218,6 +218,8 @@ int api_chat(const provider_t *pv, const char *model,
     http_resp r;
     int rc, ret = -1;
 
+    if (usage)
+        memset(usage, 0, sizeof *usage);
     buf_init(&body);
     buf_init(&path);
     buf_init(&resp);
@@ -232,6 +234,8 @@ int api_chat(const provider_t *pv, const char *model,
     }
     if (rc < 0)
         goto done; /* err ya seteado */
+    if (usage)
+        usage->requests = 1;
 
     rc = http_read_all(&r, &resp);
     if (rc == NET_EINTR) {
@@ -257,6 +261,8 @@ int api_chat(const provider_t *pv, const char *model,
 
         if (!v)
             goto done;
+        read_usage(json_get(v, "usage"), usage);
+        read_model(v, usage);
         content = json_str(json_get(v, "choices.0.message.content"));
         if (!content) {
             snprintf(err, errlen,
@@ -425,6 +431,8 @@ int api_responses_turn(const provider_t *pv, const char *model,
 
     rc = api_send(pv, path.data, body.data, body.len, 0, &c, &r,
                   err, errlen);
+    if (rc == 0 && usage)
+        usage->requests = 1;
     if (rc == -2) {
         ret = -2;
         goto done;
@@ -778,6 +786,8 @@ int api_agent_turn(const provider_t *pv, const char *model,
     if (rc == -2) { ret = -2; goto done; }
     if (rc < 0)
         goto done;
+    if (usage)
+        usage->requests = 1;
     rc = http_read_all(&r, &resp);
     if (rc == NET_EINTR) { ret = -2; goto done; }
     if (rc < 0) {
@@ -941,6 +951,8 @@ int api_chat_stream(const provider_t *pv, const char *model,
      * sending tokens mid-stream */
     rc = api_send(pv, path.data, body.data, body.len, 120, &c, &r,
                   err, errlen);
+    if (rc == 0)
+        sc.usage.requests = 1;
     if (rc == -2) {
         ret = -2;
         goto done;
@@ -997,7 +1009,7 @@ int api_chat_stream(const provider_t *pv, const char *model,
     ret = 0;
 
 done:
-    if (usage && ret == 0)
+    if (usage)
         *usage = sc.usage;
     sse_free(&sp);
     if (c)
