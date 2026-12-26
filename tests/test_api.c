@@ -78,7 +78,8 @@ int main(void)
             "\"title\":\"A\"},"
             "{\"type\":\"url_citation\",\"url\":\"https://b.com\","
             "\"title\":\"B\"}]}]}],"
-            "\"usage\":{\"input_tokens\":11,\"output_tokens\":7}}",
+            "\"usage\":{\"input_tokens\":11,\"output_tokens\":7,"
+            "\"output_tokens_details\":{\"reasoning_tokens\":3}}}",
             &out, &sources, &u, err, sizeof err) == 0, "parse ok");
         CHECK(strcmp(out.data, "hello world") == 0, "joins output_text");
         CHECK(strstr(sources.data, "A <https://a.com>") != NULL,
@@ -93,6 +94,8 @@ int main(void)
         }
         CHECK(u.prompt_tokens == 11 && u.completion_tokens == 7,
               "usage mapped");
+        CHECK(u.reasoning_tokens == 3,
+              "Responses API reasoning usage mapped");
         CHECK(u.model[0] == '\0', "no model field leaves model empty");
         buf_free(&out);
         buf_free(&sources);
