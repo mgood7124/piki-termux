@@ -64,13 +64,14 @@ static void usage(void)
           "  -t                  enable tools for one-shot question\n"
           "  -w                  enable OpenRouter web search\n"
           "  --kilo              use Kilo free (kilo-auto/free)\n"
+          "  --gpt               use OpenAI GPT API (OPENAI_API_KEY)\n"
           "  --resume            continue last conversation\n"
           "  -h, --help          show this help\n"
           "\n"
           "with no question, enters interactive mode (/help for commands).\n"
           "piped stdin is sent as the question, or appended as context.\n"
           "config: ~/.config/piki/config\n"
-          "env: OPENROUTER_API_KEY, KILO_API_KEY, PIKI_BASE_URL\n"
+          "env: OPENROUTER_API_KEY, KILO_API_KEY, OPENAI_API_KEY, PIKI_BASE_URL\n"
           "\n" PIKI_REPO "\n", stderr);
 }
 
@@ -1973,6 +1974,9 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--kilo") == 0) {
             provider_name = "kilo";
             if (!model[0]) snprintf(model, sizeof model, "%s", "kilo-auto/free");
+        } else if (strcmp(argv[i], "--gpt") == 0) {
+            provider_name = "openai";
+            if (!model[0]) snprintf(model, sizeof model, "%s", "gpt-5-mini");
         } else if (strcmp(argv[i], "-t") == 0) {
             tools_on = 1;
         } else if (strcmp(argv[i], "-w") == 0) {
@@ -2040,6 +2044,9 @@ int main(int argc, char **argv)
     if (provider_name && strcmp(provider_name, "kilo") == 0) {
         pv.host = "ai-gateway.kilo.ai";
         pv.base_path = "/api/v1";
+    } else if (provider_name && strcmp(provider_name, "openai") == 0) {
+        pv.host = "api.openai.com";
+        pv.base_path = "/v1";
     } else {
         pv.host = "openrouter.ai";
         pv.base_path = "/api/v1";
@@ -2078,13 +2085,18 @@ int main(int argc, char **argv)
                 prov_model = cp->model;
             if (cp->web_search[0])
                 prov_web = cp->web_search;
-        } else if (strcmp(name, "openrouter") != 0 && strcmp(name, "kilo") != 0) {
+        } else if (strcmp(name, "openrouter") != 0 && strcmp(name, "kilo") != 0 && strcmp(name, "openai") != 0) {
             fprintf(stderr, "piki: provider %s is not in the config\n",
                     name);
             return 1;
         }
         if ((strcmp(name, "openrouter") == 0 || strcmp(name, "kilo") == 0) && env_key && *env_key)
             pv.api_key = env_key;
+        if (strcmp(name, "openai") == 0) {
+            const char *openai_key = getenv("OPENAI_API_KEY");
+            if (openai_key && *openai_key)
+                pv.api_key = openai_key;
+        }
 
         if (pv.use_tls && !pv.api_key && strcmp(name, "kilo") != 0) {
             fprintf(stderr, "piki: missing API key for provider %s "
